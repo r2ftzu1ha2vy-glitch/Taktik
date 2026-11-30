@@ -1341,8 +1341,30 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     ];
     return L;
   }
-  function startTutorial() {
+  /* An official-account level titled "Tutorial" replaces the built-in tutorial. Official status is enforced by the database rules. */
+  function isTutorialMeta(l) { return l.official === true && l.title.trim().toLowerCase() === 'tutorial'; }
+  async function startTutorial() {
     if (!ensureAudio()) { toast('Web Audio is not supported here.'); return; }
+    ac.resume();
+    if (fb.state === 'ready') {
+      busy('Loading tutorial…');
+      try {
+        if (!remoteLoaded) await fetchRemote();
+        var meta = remoteLevels.filter(isTutorialMeta)[0];
+        if (meta) {
+          var lv = C.normalizeLevel(Object.assign({}, meta, { notes: await fetchChart(meta.id), localAudio: false }));
+          lv._key = '';
+          var buf = await getBuffer(lv);
+          if (lv.notes.length) {
+            if (!buf) lv.metronome = true;
+            busy(false);
+            startGame(lv, buf, { tutorial: true, returnTo: 'home' });
+            return;
+          }
+        }
+      } catch (e) { /* fall back to the built-in tutorial */ }
+      busy(false);
+    }
     startGame(tutorialLevel(), null, { tutorial: true, returnTo: 'home' });
   }
 
@@ -1363,7 +1385,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   function openLevels() { showScreen('levels'); state = 'menu'; setTab(lvTab); }
   function renderLevels() {
     var list = $('lvList'); list.textContent = '';
-    var arr = lvTab === 'mine' ? localLevels : remoteLevels.filter(function (l) { return lvTab === 'official' ? l.official : !l.official; });
+    var arr = lvTab === 'mine' ? localLevels : remoteLevels.filter(function (l) { return lvTab === 'official' ? (l.official && !isTutorialMeta(l)) : !l.official; });
     if (!arr.length) {
       var msg = lvTab === 'mine' ? 'No levels yet. Open the level editor to make one.'
         : fb.state === 'ready' ? (remoteLoaded ? 'Nothing here yet.' : 'Loading levels…')
