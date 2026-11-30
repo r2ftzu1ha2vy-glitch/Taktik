@@ -255,7 +255,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     <label class="field"><span>Difficulty rating (1 to 20)</span><input id="mDiff" type="number" min="1" max="20" step="1" inputmode="numeric"></label>
     <label class="field"><span>Length in seconds (audio sets it)</span><input id="mDur" type="number" min="1" max="7200" step="0.1" inputmode="decimal"></label>
   </div>
-  <label class="field"><span>Audio file (mp3, ogg, wav, up to 25 MB)</span><input id="mFile" type="file" accept="audio/*"></label>
+  <label class="field"><span>Audio file (mp3, ogg, wav, up to 8 MB)</span><input id="mFile" type="file" accept="audio/*"></label>
   <p class="fine" id="mAudioName" style="margin:0 0 6px"></p>
   <label class="field"><span>or audio URL (https, must allow cross-origin reads)</span><input id="mUrl" type="url" placeholder="https://…"></label>
   <div class="actions"><button class="btn primary" id="btnMetaDone" type="button">Done</button></div>
@@ -325,7 +325,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       diff: clamp(Math.round(num(raw.diff, 1)), 1, 20), notes: notes,
       noteCount: notes.length || clamp(Math.round(num(raw.noteCount, 0)), 0, MAX_NOTES),
       official: raw.official === true, uid: str(raw.uid, 128), createdAt: num(raw.createdAt, 0),
-      localAudio: raw.localAudio === true, audioUploaded: raw.audioUploaded === true
+      localAudio: raw.localAudio === true, audioUploaded: raw.audioUploaded === true, dbAudio: raw.dbAudio === true
     };
   }
 
@@ -554,7 +554,27 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   function idbDel(k) { return idbOp('readwrite', function (s) { return s.delete(k); }).catch(function () {}); }
 
   var bufCache = {};
-  function audioKey(L) { return L.localAudio ? 'l:' + L.id : L.audioUrl ? 'u:' + L.audioUrl : ''; }
+  function audioKey(L) { return L.localAudio ? 'l:' + L.id : L.dbAudio ? 'd:' + L.id : L.audioUrl ? 'u:' + L.audioUrl : ''; }
+  /* Published audio lives in the Realtime Database as base64 chunks under audio/<id>. 600000 bytes per chunk (a multiple of 3) keeps every chunk valid base64 on its own. */
+  var AUDIO_MAX = 8 * 1024 * 1024;
+  async function uploadDbAudio(id, blob) {
+    var bytes = new Uint8Array(await blob.arrayBuffer()), STEP = 600000, chunks = {}, k = 0;
+    for (var i = 0; i < bytes.length; i += STEP, k++) {
+      var part = bytes.subarray(i, Math.min(bytes.length, i + STEP)), str = '';
+      for (var j = 0; j < part.length; j += 0x8000) str += String.fromCharCode.apply(null, part.subarray(j, j + 0x8000));
+      chunks[k] = btoa(str);
+    }
+    await fb.D.set(fb.D.ref(fb.db, 'audio/' + id), { n: k, type: blob.type || 'audio/mpeg', size: bytes.length, chunks: chunks });
+  }
+  async function fetchDbAudio(id) {
+    if (fb.state !== 'ready') throw new Error('Online features are unavailable.');
+    var v = (await fb.D.get(fb.D.ref(fb.db, 'audio/' + id))).val();
+    if (!v || !v.chunks) throw new Error('Audio not found online.');
+    var ch = Array.isArray(v.chunks) ? v.chunks : Object.keys(v.chunks).sort(function (a, b) { return a - b; }).map(function (key) { return v.chunks[key]; });
+    var bin = atob(ch.join('')), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u.buffer;
+  }
   async function getBuffer(L) {
     var key = audioKey(L); if (!key) return null;
     if (bufCache[key]) return bufCache[key];
@@ -564,6 +584,8 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       var blob = await idbGet(L.id);
       if (!blob) throw new Error('The local audio file is missing. Re-pick it in Info.');
       ab = await blob.arrayBuffer();
+    } else if (L.dbAudio) {
+      ab = await fetchDbAudio(L.id);
     } else {
       var resp;
       try { resp = await fetch(L.audioUrl, { mode: 'cors' }); } catch (e) { throw new Error('Audio blocked or unreachable (CORS or network).'); }
@@ -586,16 +608,16 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   }
 
   /* ---------- firebase ---------- */
-  var fb = { state: 'loading', user: null, app: null, auth: null, db: null, st: null, A: null, Au: null, D: null, S: null };
+  var fb = { state: 'loading', user: null, app: null, auth: null, db: null, A: null, Au: null, D: null };
   function isAdmin() { return !!(fb.user && fb.user.email === OFFICIAL_EMAIL && fb.user.emailVerified); }
   async function initFirebase() {
     fb.state = 'loading'; updateAcct();
     try {
       var B = 'https://www.gstatic.com/firebasejs/' + FIREBASE_JS_VERSION + '/';
-      var m = await Promise.all([import(B + 'firebase-app.js'), import(B + 'firebase-auth.js'), import(B + 'firebase-database.js'), import(B + 'firebase-storage.js')]);
-      fb.A = m[0]; fb.Au = m[1]; fb.D = m[2]; fb.S = m[3];
+      var m = await Promise.all([import(B + 'firebase-app.js'), import(B + 'firebase-auth.js'), import(B + 'firebase-database.js')]);
+      fb.A = m[0]; fb.Au = m[1]; fb.D = m[2];
       fb.app = fb.A.initializeApp(firebaseConfig);
-      fb.auth = fb.Au.getAuth(fb.app); fb.db = fb.D.getDatabase(fb.app); fb.st = fb.S.getStorage(fb.app);
+      fb.auth = fb.Au.getAuth(fb.app); fb.db = fb.D.getDatabase(fb.app);
       fb.state = 'ready';
       fb.Au.onAuthStateChanged(fb.auth, function (u) { fb.user = u; updateAcct(); if (scr === 'levels') renderLevels(); });
     } catch (e) { fb.state = 'off'; }
@@ -654,31 +676,29 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     edSave();
     busy('Publishing…');
     try {
-      var url = L.audioUrl;
+      var url = L.localAudio ? '' : L.audioUrl, dbAudio = L.localAudio;
+      var id = L.remoteId || L._pendingId || fb.D.push(fb.D.ref(fb.db, 'levels')).key;
+      L._pendingId = id;
       if (L.localAudio && !L.audioUploaded) {
         var blob = await idbGet(L.id);
         if (!blob) throw new Error('Local audio missing. Re-pick the file in Info.');
-        var ext = /mpeg|mp3/.test(blob.type) ? 'mp3' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'audio';
+        if (blob.size > AUDIO_MAX) throw new Error('Audio is over 8 MB.');
         busy('Uploading audio…');
-        var r = fb.S.ref(fb.st, 'audio/' + fb.user.uid + '/' + L.id + '-' + Date.now() + '.' + ext);
-        await fb.S.uploadBytes(r, blob, { contentType: blob.type || 'audio/mpeg' });
-        url = await fb.S.getDownloadURL(r);
-        L.audioUploaded = true; L.audioUrl = url;
+        await uploadDbAudio(id, blob);
       }
       busy('Writing level…');
-      var id = L.remoteId || fb.D.push(fb.D.ref(fb.db, 'levels')).key;
       var ex = (await fb.D.get(fb.D.ref(fb.db, 'levels/' + id))).val();
       var admin = isAdmin();
       if (ex && ex.uid !== fb.user.uid && !admin) throw new Error('That online level belongs to someone else.');
       var meta = {
         title: L.title, artist: L.artist, charter: L.charter, authorName: fb.user.displayName || '',
-        uid: ex ? ex.uid : fb.user.uid, bpm: L.bpm, gridOffset: L.gridOffset, duration: L.duration, audioUrl: url,
+        uid: ex ? ex.uid : fb.user.uid, bpm: L.bpm, gridOffset: L.gridOffset, duration: L.duration, audioUrl: url, dbAudio: dbAudio,
         diff: L.diff, noteCount: L.notes.length, official: admin,
         createdAt: ex && ex.createdAt ? ex.createdAt : fb.D.serverTimestamp(), updatedAt: fb.D.serverTimestamp()
       };
       var up = {}; up['levels/' + id] = meta; up['charts/' + id] = JSON.parse(JSON.stringify(L.notes));
       await fb.D.update(fb.D.ref(fb.db), up);
-      L.remoteId = id; edSave(); remoteLoaded = false;
+      L.remoteId = id; L.audioUploaded = L.audioUploaded || dbAudio; edSave(); remoteLoaded = false;
       toast(admin ? 'Published as an OFFICIAL level.' : 'Published to Community.');
     } catch (e) {
       toast('Publish failed: ' + (e && (e.code || e.message) || 'unknown error'));
@@ -686,7 +706,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     busy(false);
   }
   async function deleteRemote(id) {
-    var up = {}; up['levels/' + id] = null; up['charts/' + id] = null;
+    var up = {}; up['levels/' + id] = null; up['charts/' + id] = null; up['audio/' + id] = null;
     await fb.D.update(fb.D.ref(fb.db), up);
   }
 
@@ -1788,7 +1808,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   });
   $('mFile').addEventListener('change', async function (e) {
     var f = e.target.files && e.target.files[0]; if (!f || !ed) return;
-    if (f.size > 25 * 1024 * 1024) { toast('That audio file is over 25 MB.'); return; }
+    if (f.size > AUDIO_MAX) { toast('That audio file is over 8 MB.'); return; }
     busy('Decoding audio…');
     try {
       if (!ensureAudio()) throw new Error('Web Audio is not supported here.');
