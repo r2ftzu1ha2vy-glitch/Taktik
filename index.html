@@ -17,7 +17,7 @@
 html,body{height:100%;margin:0}
 body{background:var(--ink);color:var(--text);font:400 15px/1.5 var(--body);overflow:hidden;overscroll-behavior:none;
   -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
-input,select{-webkit-user-select:text;user-select:text}
+input,select,textarea{-webkit-user-select:text;user-select:text}
 #app{height:100%;padding-left:max(10px,env(safe-area-inset-left,0px));padding-right:max(10px,env(safe-area-inset-right,0px));
   padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 #wrap{position:relative;height:100%;width:100%}
@@ -81,7 +81,9 @@ button{font-family:var(--body)}
 .keybtn{min-width:110px}
 input[type=range]{width:100%;accent-color:var(--cy);min-height:32px}
 input[type=checkbox]{width:22px;height:22px;accent-color:var(--cy)}
-input[type=text],input[type=number],input[type=url],select{width:100%;min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:400 16px var(--body)}
+input[type=text],input[type=number],input[type=url],select,textarea{width:100%;min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:400 16px var(--body)}
+textarea{resize:vertical;min-height:72px}
+input[type=color]{width:100%;min-height:44px;padding:3px;border-radius:8px;border:1px solid var(--line);background:var(--panel2)}
 .field{display:grid;gap:4px;margin:10px 0}
 .field>span{color:var(--dim);font-size:12.5px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -192,6 +194,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     <button class="btn sm tbtn" data-tool="slide" type="button">Slide</button>
     <button class="btn sm tbtn dia" data-tool="dia" type="button">Diamond</button>
     <button class="btn sm tbtn" data-tool="erase" type="button">Erase</button>
+    <button class="btn sm tbtn" data-tool="text" type="button">Text</button>
     <span class="sep"></span>
     <button class="btn sm" data-brush="0" type="button" style="border-color:var(--cy)">Cyan</button>
     <button class="btn sm" data-brush="1" type="button" style="border-color:var(--mg)">Magenta</button>
@@ -240,6 +243,25 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   <div class="actions"><button class="btn" id="btnCalibTap" type="button">Tap here</button><button class="btn primary" id="btnCalibClose" type="button">Close</button></div>
 </div></section>
 
+<section class="screen modal" id="textM"><div class="card" style="width:min(520px,100%)">
+  <h2>Text</h2>
+  <label class="field"><span>Text (up to 120 characters; {k0} to {k3} and {flip} show the player's own keys)</span><textarea id="tText" maxlength="120" rows="3"></textarea></label>
+  <div class="two">
+    <label class="field"><span>Start (seconds)</span><input id="tStart" type="number" min="0" step="0.001" inputmode="decimal"></label>
+    <label class="field"><span>Duration (seconds, 0.2 to 60)</span><input id="tDur" type="number" min="0.2" max="60" step="0.1" inputmode="decimal"></label>
+  </div>
+  <div class="two">
+    <label class="field"><span>Horizontal position (0 left, 100 right)</span><input id="tX" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+    <label class="field"><span>Vertical position (0 top, 100 bottom)</span><input id="tY" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+  </div>
+  <div class="two">
+    <label class="field"><span>Size (10 to 96)</span><input id="tSize" type="number" min="10" max="96" step="1" inputmode="numeric"></label>
+    <label class="field"><span>Colour</span><input id="tColor" type="color" value="#ffffff"></label>
+  </div>
+  <label class="field" style="grid-auto-flow:column;justify-content:start;align-items:center;gap:10px"><input type="checkbox" id="tBox" checked><span>Dark box behind the text</span></label>
+  <div class="actions"><button class="btn" id="tDel" type="button">Delete</button><button class="btn" id="tCancel" type="button">Cancel</button><button class="btn primary" id="tSave" type="button">Save</button></div>
+</div></section>
+
 <section class="screen modal" id="metaM"><div class="card" style="width:min(560px,100%)">
   <h2>Level info</h2>
   <label class="field"><span>Title</span><input id="mTitle" type="text" maxlength="80"></label>
@@ -273,7 +295,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   var WEIGHT = [1, 0.75, 0.4];
   var PH = { CY: 0, MG: 1, RIFT: 2 };
   var TY = { TAP: 0, HOLD: 1, SLIDE: 2, DIA: 3 };
-  var TICK = 0.1, MAX_NOTES = 6000, MAX_T = 7200;
+  var TICK = 0.1, MAX_NOTES = 6000, MAX_T = 7200, MAX_TEXTS = 200, MAX_TEXT_LEN = 120;
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function num(v, d) { v = +v; return isFinite(v) ? v : d; }
@@ -311,6 +333,34 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     return o;
   }
 
+  /* A text event: {t, d seconds shown, text, x 0..1 and y 0..1 screen fractions (centre of the text), size px at 1x scale, color '#rrggbb', box bool} */
+  function cleanText(x) {
+    if (!x || typeof x !== 'object') return null;
+    var t = +x.t;
+    if (!isFinite(t) || t < 0 || t > MAX_T) return null;
+    var s = str(x.text, MAX_TEXT_LEN * 4).replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '').slice(0, MAX_TEXT_LEN).trim();
+    if (!s) return null;
+    var d = +x.d; if (!isFinite(d)) d = 3;
+    var col = (typeof x.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(x.color)) ? x.color.toLowerCase() : '#ffffff';
+    return { t: r3(t), d: r3(clamp(d, 0.2, 60)), text: s, x: r3(clamp(num(x.x, 0.5), 0, 1)), y: r3(clamp(num(x.y, 0.2), 0, 1)),
+      size: clamp(Math.round(num(x.size, 20)), 10, 96), color: col, box: x.box !== false };
+  }
+  function cleanTexts(a) {
+    var src = toArr(a), out = [];
+    for (var i = 0; i < src.length && out.length < MAX_TEXTS; i++) { var c = cleanText(src[i]); if (c) out.push(c); }
+    out.sort(function (p, q) { return p.t - q.t; });
+    return out;
+  }
+  /* charts/<id> is a bare notes array (legacy, still written when a level has no texts) or {notes, texts}. */
+  function splitChart(v) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && (v.notes !== undefined || v.texts !== undefined)) return { notes: toArr(v.notes), texts: toArr(v.texts) };
+    return { notes: toArr(v), texts: [] };
+  }
+  function packChart(L) {
+    var notes = JSON.parse(JSON.stringify(L.notes)), texts = cleanTexts(L.texts);
+    return texts.length ? { notes: notes, texts: texts } : notes;
+  }
+
   function normalizeLevel(raw) {
     raw = raw || {};
     var src = toArr(raw.notes), notes = [];
@@ -322,7 +372,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       artist: str(raw.artist, 80), charter: str(raw.charter, 60), authorName: str(raw.authorName, 80),
       bpm: clamp(num(raw.bpm, 120), 20, 400), gridOffset: clamp(num(raw.gridOffset, 0), -10, 60),
       duration: clamp(num(raw.duration, 0), 0, MAX_T), audioUrl: url,
-      diff: clamp(Math.round(num(raw.diff, 1)), 1, 20), notes: notes,
+      diff: clamp(Math.round(num(raw.diff, 1)), 1, 20), notes: notes, texts: cleanTexts(raw.texts),
       noteCount: notes.length || clamp(Math.round(num(raw.noteCount, 0)), 0, MAX_NOTES),
       official: raw.official === true, uid: str(raw.uid, 128), createdAt: num(raw.createdAt, 0),
       localAudio: raw.localAudio === true, audioUploaded: raw.audioUploaded === true, dbAudio: raw.dbAudio === true
@@ -361,6 +411,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   root.Core = {
     WIN: WIN, WEIGHT: WEIGHT, PH: PH, TY: TY, TICK: TICK, MAX_NOTES: MAX_NOTES,
     normalizeLevel: normalizeLevel, cleanNote: cleanNote, levelEnd: levelEnd, slidePos: slidePos, tickRels: tickRels,
+    cleanText: cleanText, cleanTexts: cleanTexts, splitChart: splitChart, packChart: packChart, MAX_TEXTS: MAX_TEXTS,
     snapTime: snapTime, judgeTier: judgeTier, grade: grade, clamp: clamp, r3: r3
   };
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -696,7 +747,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
         diff: L.diff, noteCount: L.notes.length, official: admin,
         createdAt: ex && ex.createdAt ? ex.createdAt : fb.D.serverTimestamp(), updatedAt: fb.D.serverTimestamp()
       };
-      var up = {}; up['levels/' + id] = meta; up['charts/' + id] = JSON.parse(JSON.stringify(L.notes));
+      var up = {}; up['levels/' + id] = meta; up['charts/' + id] = C.packChart(L);
       await fb.D.update(fb.D.ref(fb.db), up);
       L.remoteId = id; L.audioUploaded = L.audioUploaded || dbAudio; edSave(); remoteLoaded = false;
       toast(admin ? 'Published as an OFFICIAL level.' : 'Published to Community.');
@@ -887,11 +938,8 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     if (!n.broken) { n.broken = true; combo = 0; missFlash = Math.max(missFlash, 0.5); health = clamp(health - 3, 0, 100); }
     else health = clamp(health - 1.2, 0, 100);
   }
-  function heldNow(n, rel) {
-    var pos = C.slidePos(n, clamp(rel, 0, n.d));
-    for (var l = 0; l < 4; l++) if (held[l] && Math.abs(l - pos) <= 0.75) return true;
-    return false;
-  }
+  /* Slides are holds with a decorative ribbon: judging only ever looks at the note's own lane (n.lane). */
+  function heldNow(n) { return !!held[n.lane]; }
   function finishBody(n) {
     var ratio = n.ticks.length ? n.th / n.ticks.length : 1;
     var sc = n.ty === 3 ? ratio : 0.5 * n.headW + 0.5 * ratio;
@@ -916,12 +964,11 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       while (n.ti < n.ticks.length) {
         var tr = n.ticks[n.ti], ta = n.t + tr;
         if (st < ta + 0.08) break;
-        var pos = C.slidePos(n, tr), ok = false;
-        for (var k = 0; k < 4; k++) if (Math.abs(k - pos) <= 0.75 && lastHeld[k] >= ta - 0.06) { ok = true; break; }
+        var ok = lastHeld[n.lane] >= ta - 0.06;
         if (ok) { n.th++; health = Math.min(100, health + 0.08); } else tickMiss(n);
         n.ti++;
       }
-      n.active = rel >= 0 && rel <= n.d && heldNow(n, rel);
+      n.active = rel >= 0 && rel <= n.d && heldNow(n);
       if (n.ti >= n.ticks.length && rel >= n.d) finishBody(n);
     }
   }
@@ -1210,6 +1257,34 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   function captionText(s) {
     return s.replace(/\{k([0-3])\}/g, function (m, d) { return keyLabel(settings.keys['l' + d]); }).replace(/\{flip\}/g, keyLabel(settings.keys.flip));
   }
+  function drawTextEvent(x, a) {
+    var size = x.size * U, fam = 'Manrope, system-ui, sans-serif', pad = 10 * U, lh = size * 1.3, maxW = Math.max(60, W - 24), lines = [];
+    g.font = '700 ' + size + 'px ' + fam;
+    captionText(x.text).split('\n').forEach(function (para) {
+      var ln = '';
+      para.split(' ').forEach(function (w) { var t = ln ? ln + ' ' + w : w; if (g.measureText(t).width > maxW - pad * 2 && ln) { lines.push(ln); ln = w; } else ln = t; });
+      lines.push(ln);
+    });
+    if (lines.length > 12) lines.length = 12;
+    var widest = 0; lines.forEach(function (l) { widest = Math.max(widest, g.measureText(l).width); });
+    var bw = Math.min(maxW, widest + pad * 2), bh = lines.length * lh + pad * 2;
+    var cx = Math.max(bw / 2 + 4, Math.min(W - bw / 2 - 4, x.x * W)), cy = Math.max(bh / 2 + 4, Math.min(H - bh / 2 - 4, x.y * H));
+    g.save(); g.globalAlpha = a;
+    if (x.box) { g.fillStyle = 'rgba(20,16,48,0.85)'; rr(cx - bw / 2, cy - bh / 2, bw, bh, 10 * U); g.fill(); }
+    else { g.shadowColor = 'rgba(0,0,0,0.75)'; g.shadowBlur = 6 * U; }
+    lines.forEach(function (l, j) { text(l, cx, cy - bh / 2 + pad + lh * (j + 0.5), size, x.color, 'center', 700, fam); });
+    g.restore();
+  }
+  function drawTexts() {
+    if (!cur || !cur.texts || !cur.texts.length) return;
+    for (var i = 0; i < cur.texts.length; i++) {
+      var x = cur.texts[i];
+      if (x.t > st) break;
+      var end = x.t + x.d; if (st > end) continue;
+      var a = Math.min(1, (st - x.t) / 0.25, (end - st) / 0.25);
+      if (a > 0) drawTextEvent(x, a);
+    }
+  }
   function drawCaption() {
     if (!cur || !cur.captions) return;
     var c = null;
@@ -1270,7 +1345,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     var pulse = Math.exp(-(mod(time - off, beat)) / beat * 4), appr = playing ? approach : 1.6;
     drawBackdrop(time, pv, pulse);
     drawTrack(time, pv, bpm, off, appr, pulse);
-    if (playing) { drawNotes(); drawReceptors(pv); drawOrb(pv); drawFX(); drawHUD(perf, pv); }
+    if (playing) { drawTexts(); drawNotes(); drawReceptors(pv); drawOrb(pv); drawFX(); drawHUD(perf, pv); }
   }
 
   /* ---------- calibration ---------- */
@@ -1335,7 +1410,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       { t: T(20), text: 'Flip back to cyan for these two.' },
       { t: T(25), text: 'Split-colour notes count in either phase.' },
       { t: T(29), text: 'Long notes: hit the head, then keep holding the lane until the tail passes the bar.' },
-      { t: T(36), text: 'Slide notes: hold, then move to the next lane following the ribbon. On touch, drag your finger. On keyboard, press the next lane key while still holding.' },
+      { t: T(36), text: 'Slide notes are just long notes with a wavy ribbon. Hold the first lane until the tail passes the bar. You never need to move.' },
       { t: T(48), text: 'Yellow diamonds need no tap. Just hold the lane while a diamond passes.' },
       { t: T(60), text: 'Everything together. Good luck.' }
     ];
@@ -1352,7 +1427,8 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
         if (!remoteLoaded) await fetchRemote();
         var meta = remoteLevels.filter(isTutorialMeta)[0];
         if (meta) {
-          var lv = C.normalizeLevel(Object.assign({}, meta, { notes: await fetchChart(meta.id), localAudio: false }));
+          var tch = C.splitChart(await fetchChart(meta.id));
+          var lv = C.normalizeLevel(Object.assign({}, meta, { notes: tch.notes, texts: tch.texts, localAudio: false }));
           lv._key = '';
           var buf = await getBuffer(lv);
           if (lv.notes.length) {
@@ -1448,7 +1524,8 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       if (meta._local) level = C.normalizeLevel(meta);
       else {
         var raw = await fetchChart(meta.id);
-        level = C.normalizeLevel(Object.assign({}, meta, { notes: raw, localAudio: false }));
+        var ch = C.splitChart(raw);
+        level = C.normalizeLevel(Object.assign({}, meta, { notes: ch.notes, texts: ch.texts, localAudio: false }));
       }
       level._key = bestKey(meta); level.title = meta.title;
       var buf = await getBuffer(level);
@@ -1502,12 +1579,13 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
   var edCv = $('edCv'), eg = edCv.getContext('2d'), edW = 1, edH = 1, edDpr = 1, ed = null, edSaveTimer = 0;
   function newLevel() {
     return { id: 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), remoteId: '', title: 'Untitled', artist: '', charter: (fb.user && fb.user.displayName) || '',
-      authorName: '', bpm: 120, gridOffset: 0, duration: 60, audioUrl: '', diff: 5, notes: [], noteCount: 0, official: false, uid: '', createdAt: 0, localAudio: false, audioUploaded: false, _local: true };
+      authorName: '', bpm: 120, gridOffset: 0, duration: 60, audioUrl: '', diff: 5, notes: [], texts: [], noteCount: 0, official: false, uid: '', createdAt: 0, localAudio: false, audioUploaded: false, _local: true };
   }
   function openEditor(level) {
     if (!level) { level = newLevel(); localLevels.push(level); saveLocal(); }
+    if (!Array.isArray(level.texts)) level.texts = [];
     ed = { level: level, t: 0, zoom: 200, div: 4, tool: 'tap', brush: 0, ptr: null, hover: null, slide: null, undo: [], redo: [], playing: false,
-      buffer: null, peaks: null, playT: 0, ctx0: 0, si: 0, mk: 0 };
+      buffer: null, peaks: null, playT: 0, ctx0: 0, si: 0, mk: 0, textEdit: null };
     $('edDiv').value = '4';
     showScreen('editor'); state = 'editor';
     edResize(); edUI(); edLoadAudio();
@@ -1536,9 +1614,11 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     L.noteCount = L.notes.length; saveLocal();
   }
   function edDirty() { clearTimeout(edSaveTimer); edSaveTimer = setTimeout(function () { if (ed) edSave(); }, 800); }
-  function edPush() { ed.undo.push(JSON.stringify(ed.level.notes)); if (ed.undo.length > 100) ed.undo.shift(); ed.redo = []; }
-  function edUndo() { if (!ed.undo.length) return; ed.redo.push(JSON.stringify(ed.level.notes)); ed.level.notes = JSON.parse(ed.undo.pop()); edDirty(); }
-  function edRedo() { if (!ed.redo.length) return; ed.undo.push(JSON.stringify(ed.level.notes)); ed.level.notes = JSON.parse(ed.redo.pop()); edDirty(); }
+  function edSnap() { return JSON.stringify({ n: ed.level.notes, x: ed.level.texts }); }
+  function edRestore(str2) { var o = JSON.parse(str2); ed.level.notes = o.n; ed.level.texts = o.x || []; }
+  function edPush() { ed.undo.push(edSnap()); if (ed.undo.length > 100) ed.undo.shift(); ed.redo = []; }
+  function edUndo() { if (!ed.undo.length) return; ed.redo.push(edSnap()); edRestore(ed.undo.pop()); edDirty(); }
+  function edRedo() { if (!ed.redo.length) return; ed.undo.push(edSnap()); edRestore(ed.redo.pop()); edDirty(); }
   function edUI() {
     var bs = $('edTools').querySelectorAll('[data-tool]');
     for (var i = 0; i < bs.length; i++) bs[i].setAttribute('aria-pressed', String(bs[i].getAttribute('data-tool') === ed.tool));
@@ -1594,6 +1674,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     }
     else if (tool === 'slide') edSlidePoint(b);
     else if (tool === 'erase') edErase(b);
+    else if (tool === 'text') edTextCommit(a, b);
   }
   function edAdd(n) {
     var L = ed.level;
@@ -1627,7 +1708,53 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       else hit = rel >= -tol && rel <= n.d + tol && Math.round(C.slidePos(n, clamp(rel, 0, n.d))) === b.lane;
       if (hit) { edPush(); L.notes.splice(i, 1); edDirty(); return; }
     }
+    for (var j = L.texts.length - 1; j >= 0; j--) {
+      var x = L.texts[j];
+      if (b.traw >= x.t - tol && b.traw <= x.t + x.d + tol) { edPush(); L.texts.splice(j, 1); edDirty(); return; }
+    }
   }
+
+  /* text events */
+  function edTextCommit(a, b) {
+    var L = ed.level, step = 60 / L.bpm / ed.div, tol = 8 / ed.zoom;
+    if (Math.abs(b.traw - a.traw) < tol) {
+      for (var i = L.texts.length - 1; i >= 0; i--) {
+        var x = L.texts[i];
+        if (a.traw >= x.t - tol && a.traw <= x.t + x.d + tol) { openTextDlg(x, false); return; }
+      }
+    }
+    if (L.texts.length >= C.MAX_TEXTS) { toast('Text limit reached (' + C.MAX_TEXTS + ').'); return; }
+    var t0 = Math.min(a.t, b.t), t1 = Math.max(a.t, b.t);
+    openTextDlg({ t: t0, d: (t1 - t0) >= step ? r3(t1 - t0) : 3, text: '', x: 0.5, y: 0.2, size: 20, color: '#ffffff', box: true }, true);
+  }
+  function openTextDlg(x, isNew) {
+    ed.textEdit = { ref: x, isNew: isNew };
+    $('tText').value = x.text; $('tStart').value = x.t; $('tDur').value = x.d;
+    $('tX').value = Math.round(x.x * 100); $('tY').value = Math.round(x.y * 100);
+    $('tSize').value = x.size; $('tColor').value = x.color; $('tBox').checked = x.box !== false;
+    $('tDel').hidden = isNew;
+    show('textM'); $('tText').focus();
+  }
+  function closeTextDlg() { if (ed) ed.textEdit = null; hide('textM'); }
+  $('tCancel').addEventListener('click', closeTextDlg);
+  $('tDel').addEventListener('click', function () {
+    var te = ed && ed.textEdit; if (!te) return;
+    var i = ed.level.texts.indexOf(te.ref);
+    if (i >= 0) { edPush(); ed.level.texts.splice(i, 1); edDirty(); }
+    closeTextDlg();
+  });
+  $('tSave').addEventListener('click', function () {
+    var te = ed && ed.textEdit; if (!te) return;
+    var c = C.cleanText({ t: +$('tStart').value, d: +$('tDur').value, text: $('tText').value, x: (+$('tX').value) / 100, y: (+$('tY').value) / 100,
+      size: +$('tSize').value, color: $('tColor').value, box: $('tBox').checked });
+    if (!c) { toast('Type some text, and keep the start time between 0 and 7200 seconds.'); return; }
+    var L = ed.level, i = L.texts.indexOf(te.ref);
+    if (te.isNew && L.texts.length >= C.MAX_TEXTS) { toast('Text limit reached (' + C.MAX_TEXTS + ').'); return; }
+    edPush();
+    if (i >= 0) L.texts[i] = c; else L.texts.push(c);
+    L.texts.sort(function (p, q) { return p.t - q.t; });
+    closeTextDlg(); edDirty();
+  });
 
   /* editor transport */
   function edPlay() {
@@ -1669,6 +1796,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     $('edSeek').value = String(ed.t); $('edTime').textContent = fmtT(ed.t);
   }
   function edKey(e) {
+    if (ed.textEdit) return;
     var k = e.code, mod2 = e.ctrlKey || e.metaKey;
     if (k === 'Space') { e.preventDefault(); if (!e.repeat) { if (ed.playing) edStop(); else edPlay(); } }
     else if (mod2 && k === 'KeyZ') { e.preventDefault(); if (e.shiftKey) edRedo(); else edUndo(); }
@@ -1679,7 +1807,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       e.preventDefault(); if (ed.playing) edStop();
       var st2 = 60 / ed.level.bpm / ed.div; ed.t = clamp(ed.t + (k === 'ArrowUp' ? st2 : -st2), 0, edLen());
     } else if (!mod2) {
-      var tools = { Digit1: 'pan', Digit2: 'tap', Digit3: 'hold', Digit4: 'slide', Digit5: 'dia', Digit6: 'erase' };
+      var tools = { Digit1: 'pan', Digit2: 'tap', Digit3: 'hold', Digit4: 'slide', Digit5: 'dia', Digit6: 'erase', Digit7: 'text' };
       if (tools[k]) setTool(tools[k]);
     }
   }
@@ -1737,6 +1865,27 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
     }
     return null;
   }
+  function edTextsDraw(gm) {
+    var L = ed.level, w = 4 * gm.lw;
+    eg.save();
+    eg.font = '600 11px Manrope, system-ui, sans-serif'; eg.textAlign = 'left'; eg.textBaseline = 'bottom';
+    for (var i = 0; i < L.texts.length; i++) {
+      var x = L.texts[i], yB = edY(x.t, gm), yT = edY(x.t + x.d, gm);
+      if (yB < -4 || yT > edH + 4) continue;
+      var h = Math.max(yB - yT, 16), top = yB - h;
+      eg.fillStyle = 'rgba(255,216,107,.10)'; eg.fillRect(gm.left, top, w, h);
+      eg.strokeStyle = 'rgba(255,216,107,.55)'; eg.lineWidth = 1; eg.strokeRect(gm.left + 0.5, top + 0.5, w - 1, h - 1);
+      eg.fillStyle = x.color; eg.fillRect(gm.left, top, 4, h);
+      eg.save(); eg.beginPath(); eg.rect(gm.left + 4, top, w - 4, h); eg.clip();
+      eg.fillStyle = 'rgba(255,236,170,.95)'; eg.fillText('T  ' + x.text.replace(/\s+/g, ' '), gm.left + 10, yB - 3);
+      eg.restore();
+    }
+    if (ed.tool === 'text' && ed.ptr && ed.ptr.a && ed.ptr.b) {
+      var y0 = edY(Math.max(ed.ptr.a.t, ed.ptr.b.t), gm), y1 = edY(Math.min(ed.ptr.a.t, ed.ptr.b.t), gm);
+      eg.fillStyle = 'rgba(255,216,107,.18)'; eg.fillRect(gm.left, y0, w, Math.max(2, y1 - y0));
+    }
+    eg.restore();
+  }
   function drawEditor() {
     var gm = edGeom(), L = ed.level;
     eg.setTransform(edDpr, 0, 0, edDpr, 0, 0);
@@ -1763,6 +1912,7 @@ kbd{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 
       if (bar) { eg.fillStyle = 'rgba(162,156,208,.9)'; eg.fillText(String(bi / 4), gm.left - 6, y); }
     }
     for (l = 0; l <= 4; l++) { eg.strokeStyle = 'rgba(255,255,255,.18)'; eg.lineWidth = 1; eg.beginPath(); eg.moveTo(gm.left + l * gm.lw, 0); eg.lineTo(gm.left + l * gm.lw, edH); eg.stroke(); }
+    edTextsDraw(gm);
     for (var i = 0; i < L.notes.length; i++) edNoteDraw(L.notes[i], gm, 1);
     var gh = edGhost(); if (gh) edNoteDraw(gh, gm, 0.5);
     if (ed.slide) ed.slide.pts.forEach(function (q) { eg.fillStyle = '#fff'; eg.beginPath(); eg.arc(gm.left + (q.lane + 0.5) * gm.lw, edY(q.t, gm), 5, 0, 6.2832); eg.fill(); });
